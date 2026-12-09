@@ -99,7 +99,7 @@ if(commCommSamples.length)commCommSamples.forEach(s=>console.log(`  образе
 // 7b. /v1/finance/accrual/postings — запрос с type_id=69
 const POSTING_NS=posts.filter(pn=>/^\d+-\d+-\d+$/.test(String(pn))); // postings принимает номера из трёх групп цифр (формат ООО)
 console.log(`7b. unit_number в формате «цифры-цифры-цифры»: ${POSTING_NS.length} из ${posts.length}`);
-const BATCH=200, seenTypes=new Set(), type69={cnt:0,sum:0};
+const BATCH=200, seenTypes=new Set(), type69={cnt:0,sum:0}, pstBySku=new Map();
 let batches=0,empty=0;
 for(let i=0;i<POSTING_NS.length;i+=BATCH){
   const batch=POSTING_NS.slice(i,i+BATCH);
@@ -113,6 +113,7 @@ for(let i=0;i<POSTING_NS.length;i+=BATCH){
     if(x.type_id===69){
       type69.cnt++;
       type69.sum+=num(x.accrued);
+      pstBySku.set(x.sku,(pstBySku.get(x.sku)||0)+num(x.accrued));
     }
   }));
 }
@@ -130,6 +131,33 @@ if(POSTING_NS.length){
     if(first)printShape('  устройство postings[0]:',shape(first));
   }
 }
+
+// ===== Проход 8: проверка формулы Claude =====
+// Формула: max(ПЦТ×ПП×1%, ПЦТ×ПП−(ПЦТ−sale_price−coinvestment), 1)
+console.log('\n===== Проход 8: формула Claude =====');
+const allSkus=[...new Set(acc.flatMap(a=>(a.posting?.products||[]).map(p=>p.sku)))];
+const rates8=new Map();
+for(let i=0;i<allSkus.length;i+=100){
+  try{const j=await ozon('/v5/product/info/prices',{sku:allSkus.slice(i,i+100).map(Number)});
+    (j.items||[]).forEach(it=>{const r=it.commissions?.sales_percent_fbo??it.commissions?.sales_percent_fbs;if(r!=null)rates8.set(it.sku,Number(r)/100);});}catch(e){}
+}
+let fSum=0,ccSum8=0,pstSum8=0,fCnt=0,fMatchCC=0,fMatchPst=0;
+acc.forEach(a=>{(a.posting?.products||[]).forEach(pr=>{
+  const c=pr.commission;if(!c)return;
+  const rate=rates8.get(pr.sku);if(rate==null)return;
+  const pct=num(c.seller_price),sp=num(c.sale_price),ci=num(c.coinvestment);
+  if(pct===0)return;fCnt++;
+  const f=Math.min(Math.max(pct*rate*0.01,pct*rate-(pct-sp-ci),1),0);
+  fSum+=f;
+  const cc=num(c.commission?.commission);ccSum8+=cc;
+  if(Math.abs(f-cc)<0.02)fMatchCC++;
+  const pst=pstBySku.get(pr.sku)||0;pstSum8+=pst;
+  if(Math.abs(f-pst)<0.02)fMatchPst++;
+})});
+const pct8=(a,b)=>b===0?(a===0?'0%':'∞'):((a-b)/Math.abs(b)*100).toFixed(3)+'%';
+console.log(`  товаров с известной ставкой: ${fCnt}`);
+console.log(`  formula vs commission.commission: строк совпало ${fMatchCC}/${fCnt}, Σ откл ${pct8(ccSum8,fSum)}`);
+console.log(`  formula vs postings type_id=69:    строк совпало ${fMatchPst}/${fCnt}, Σ откл ${pct8(pstSum8,fSum)}`);
 
 const db=await sbAll(`ozon_charges?charge_date=eq.${d}&charge_type=eq.${encodeURIComponent('Выручка')}&select=event_date&order=row_key`);
 const lagB={};db.forEach(x=>{if(!x.event_date)return;const days=Math.round((new Date(d+'T12:00:00Z')-new Date(x.event_date+'T12:00:00Z'))/864e5);lagB[days]=(lagB[days]||0)+1;});
