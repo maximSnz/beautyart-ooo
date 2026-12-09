@@ -140,7 +140,7 @@ const rates8=new Map();
 // 1) Получаем offer_id по SKU через /v2/product/info/list
 const skuToOffer=new Map();
 for(let i=0;i<allSkus.length;i+=100){
-  const r=await ozon('/v2/product/info/list',{sku:allSkus.slice(i,i+100).map(Number)});
+  const r=await ozon('/v3/product/info/list',{sku:allSkus.slice(i,i+100).map(Number)});
   if(r.status===200)(r.json?.items||[]).forEach(it=>{if(it.offer_id)skuToOffer.set(it.sku,it.offer_id);});
 }
 console.log(`  sku→offer_id: ${skuToOffer.size} из ${allSkus.length}`);
