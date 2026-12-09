@@ -137,23 +137,24 @@ if(POSTING_NS.length){
 console.log('\n===== Проход 8: формула Claude =====');
 const allSkus=[...new Set(acc.flatMap(a=>(a.posting?.products||[]).map(p=>p.sku)))];
 const rates8=new Map();
-// Пробуем несколько endpoint'ов для ставок (документация Ozon менялась)
-const PRICE_PATHS=['/v5/product/info/prices','/v4/product/info/prices','/v3/product/info/prices','/v1/product/info/prices'];
-for(const path of PRICE_PATHS){
-  const r=await ozon(path,{sku:[allSkus[0]]});
-  console.log(`  ${path}: HTTP ${r.status}`);
-  if(r.status!==200)continue;
-  let got=0;
-  for(let i=0;i<allSkus.length;i+=100){
-    const r2=await ozon(path,{sku:allSkus.slice(i,i+100).map(Number)});
-    if(r2.status!==200)break;
-    (r2.json?.items||[]).forEach(it=>{
-      const rate=it.commissions?.sales_percent_fbo??it.commissions?.sales_percent_fbs;
-      if(rate!=null){rates8.set(it.sku,Number(rate)/100);got++;}
-    });
-  }
-  if(got>0){console.log(`    → получено ставок: ${got}`);break;}
+// 1) Получаем offer_id по SKU через /v2/product/info/list
+const skuToOffer=new Map();
+for(let i=0;i<allSkus.length;i+=100){
+  const r=await ozon('/v2/product/info/list',{sku:allSkus.slice(i,i+100).map(Number)});
+  if(r.status===200)(r.json?.items||[]).forEach(it=>{if(it.offer_id)skuToOffer.set(it.sku,it.offer_id);});
 }
+console.log(`  sku→offer_id: ${skuToOffer.size} из ${allSkus.length}`);
+// 2) Запрашиваем ставки через /v5/product/info/prices с offer_id
+const offerIds=[...skuToOffer.values()];
+for(let i=0;i<offerIds.length;i+=100){
+  const r=await ozon('/v5/product/info/prices',{offer_id:offerIds.slice(i,i+100)});
+  if(r.status!==200){console.log(`  /v5/product/info/prices offer_id: HTTP ${r.status}`);break;}
+  (r.json?.items||[]).forEach(it=>{
+    const rate=it.commissions?.sales_percent_fbo??it.commissions?.sales_percent_fbs;
+    if(rate!=null){const sku=it.sku;rates8.set(sku,Number(rate)/100);}
+  });
+}
+console.log(`  ставок получено: ${rates8.size}`);
 let fSum=0,ccSum8=0,pstSum8=0,fCnt=0,fMatchCC=0,fMatchPst=0;
 acc.forEach(a=>{(a.posting?.products||[]).forEach(pr=>{
   const c=pr.commission;if(!c)return;
