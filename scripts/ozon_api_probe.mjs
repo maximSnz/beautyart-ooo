@@ -144,15 +144,32 @@ for(let i=0;i<allSkus.length;i+=100){
   if(r.status===200)(r.json?.items||[]).forEach(it=>{if(it.offer_id)skuToOffer.set(it.sku,it.offer_id);});
 }
 console.log(`  sku→offer_id: ${skuToOffer.size} из ${allSkus.length}`);
-// 2) Запрашиваем ставки через /v5/product/info/prices с offer_id
+// 2) Запрашиваем ставки через разные форматы
+// /v5/product/info/prices может принимать offer_id по одному или массивом
 const offerIds=[...skuToOffer.values()];
-for(let i=0;i<offerIds.length;i+=100){
-  const r=await ozon('/v5/product/info/prices',{offer_id:offerIds.slice(i,i+100)});
-  if(r.status!==200){console.log(`  /v5/product/info/prices offer_id: HTTP ${r.status}`);break;}
-  (r.json?.items||[]).forEach(it=>{
-    const rate=it.commissions?.sales_percent_fbo??it.commissions?.sales_percent_fbs;
-    if(rate!=null){const sku=it.sku;rates8.set(sku,Number(rate)/100);}
-  });
+if(offerIds.length){
+  // Пробуем с одним offer_id
+  const r1=await ozon('/v5/product/info/prices',{offer_id:offerIds[0]});
+  console.log(`  /v5 offer_id (один): HTTP ${r1.status} ${r1.text||''}`);
+  // Пробуем product_id
+  const r2=await ozon('/v5/product/info/prices',{product_id:offerIds[0]});
+  console.log(`  /v5 product_id: HTTP ${r2.status} ${r2.text||''}`);
+  // Пробуем sku с числами
+  const r3=await ozon('/v5/product/info/prices',{sku:allSkus[0]});
+  console.log(`  /v5 sku (число): HTTP ${r3.status} ${r3.text||''}`);
+  // Если один работает — запрашиваем все по одному
+  if(r1.status===200||r2.status===200||r3.status===200){
+    const useKey=r1.status===200?'offer_id':(r2.status===200?'product_id':'sku');
+    const useIds=r1.status===200?offerIds:(r2.status===200?offerIds:allSkus);
+    for(const id of useIds){
+      const r=await ozon('/v5/product/info/prices',{[useKey]:id});
+      if(r.status===200){
+        const it=r.json?.result||r.json;
+        const rate=it?.commissions?.sales_percent_fbo??it?.commissions?.sales_percent_fbs;
+        if(rate!=null)rates8.set(it.sku,Number(rate)/100);
+      }
+    }
+  }
 }
 console.log(`  ставок получено: ${rates8.size}`);
 let fSum=0,ccSum8=0,pstSum8=0,fCnt=0,fMatchCC=0,fMatchPst=0;
