@@ -137,9 +137,22 @@ if(POSTING_NS.length){
 console.log('\n===== Проход 8: формула Claude =====');
 const allSkus=[...new Set(acc.flatMap(a=>(a.posting?.products||[]).map(p=>p.sku)))];
 const rates8=new Map();
-for(let i=0;i<allSkus.length;i+=100){
-  try{const j=await ozon('/v5/product/info/prices',{sku:allSkus.slice(i,i+100).map(Number)});
-    (j.items||[]).forEach(it=>{const r=it.commissions?.sales_percent_fbo??it.commissions?.sales_percent_fbs;if(r!=null)rates8.set(it.sku,Number(r)/100);});}catch(e){}
+// Пробуем несколько endpoint'ов для ставок (документация Ozon менялась)
+const PRICE_PATHS=['/v5/product/info/prices','/v4/product/info/prices','/v3/product/info/prices','/v1/product/info/prices'];
+for(const path of PRICE_PATHS){
+  const r=await ozon(path,{sku:[allSkus[0]]});
+  console.log(`  ${path}: HTTP ${r.status}`);
+  if(r.status!==200)continue;
+  let got=0;
+  for(let i=0;i<allSkus.length;i+=100){
+    const r2=await ozon(path,{sku:allSkus.slice(i,i+100).map(Number)});
+    if(r2.status!==200)break;
+    (r2.json?.items||[]).forEach(it=>{
+      const rate=it.commissions?.sales_percent_fbo??it.commissions?.sales_percent_fbs;
+      if(rate!=null){rates8.set(it.sku,Number(rate)/100);got++;}
+    });
+  }
+  if(got>0){console.log(`    → получено ставок: ${got}`);break;}
 }
 let fSum=0,ccSum8=0,pstSum8=0,fCnt=0,fMatchCC=0,fMatchPst=0;
 acc.forEach(a=>{(a.posting?.products||[]).forEach(pr=>{
