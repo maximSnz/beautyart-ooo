@@ -380,7 +380,7 @@
   </div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<script src="need_calc.js?v=20261214"></script>
+<script src="need_calc.js?v=20261216"></script>
 <script src="../beautyart-home/auth.js?v=20261021"></script>
 <script>
 function toggleNav(btn) {
@@ -476,14 +476,14 @@ let CORR_MOVE_MONTH=null, DRAG=null, CORR_RO=false, CORR_SAVE=false;
 // 'last1' (17.11.2026, решение владельца) — последняя закрытая неделя товара (заказы ÷ 7), по кластерам — в долях ads_cluster
 // 'plan' (08.12.2026, решение владельца) — убрана 14.12.2026 как непригодная для заявки: план месяца — цель, а не прогноз
 //   текущего темпа, поэтому заявка выходила в разы больше (разбор — DETAILS.md 5.11). Данные плана (PLANS, pDay, effM) остались:
-//   их использует блок «План продаж».
+//   их использует блок «План продаж» и отклонение факт/план у автовыбора.
 // 'auto' (14.12.2026, решение владельца) — автовыбор (по умолчанию для новых недель): спрос = 50% последней закрытой недели
 // + 30% предыдущей + 20% двухнедельной давности (веса AUTO_W), как на странице ИП
 const AUTO_W=[0.5,0.3,0.2];
 const MODES=[['auto','Автовыбор: смесь трёх недель'],['ads28','Продажи за 28 дней'],['last1','Последняя закрытая неделя']];
 const weekQ=(bw,m)=>(m==='last1')?(bw?.all?.[BEST_W[4]]||0):(m==='auto')?AUTO_W.reduce((s,w,i)=>s+w*(bw?.all?.[BEST_W[4-i]]||0),0):0;
 let MODE_FORCE=null, STEP_SEEN={};
-const MODE=()=>MODE_FORCE||SET_MODE||(WEEKS[WEEK]?(WEEKS[WEEK].demand_mode||'ads28'):MODE_NEW);
+const MODE=()=>MODE_FORCE||SET_MODE||(WEEKS[WEEK]?(WEEKS[WEEK].demand_mode||MODE_NEW):MODE_NEW);
 let WEEK=addD(keyOfMonday(new Date()),7),F='all',OPEN=null,OPEN1=new Set(),OPEN2=new Set(),OPEN3=new Set(),K1=[],K2=[],K3=[],NEED_ST=null;
 // дальше следующей недели не заглядываем: черновики создаются только на текущую и следующую недели (решение владельца 14.12.2026)
 // ВРЕМЕННО (16.12.2026, просьба владельца — тест недели 28.12): +14 вместо +7; убрать после теста
@@ -719,7 +719,7 @@ function renderLT(){
   const sb=document.getElementById('setSaveBtn'); if(sb) sb.style.display=live?'':'none';
   if(!document.getElementById('setModal').classList.contains('on')) return;
   const md=MODE(), mEd=HAS_MODE&&live, tot=live?modeTotals():null;
-  const MD={auto:'Заказ по смеси трёх недель: 50% последней закрытой + 30% предыдущей + 20% двухнедельной давности.',ads28:'Среднесуточные продажи кластера за 28 дней из API Ozon.',last1:'Последняя закрытая неделя товара; распределение по кластерам — в долях спроса Ozon.'};
+  const MD={auto:'Заказ по смеси трёх недель: 50% последней закрытой + 30% предыдущей + 20% двухнедельной давности. Если факт отклоняется от плана больше 10% — появится корректировка потребности месяца.',ads28:'Среднесуточные продажи кластера за 28 дней из API Ozon.',last1:'Последняя закрытая неделя товара; распределение по кластерам — в долях спроса Ozon.'};
   let h=`<div class="ssec"><h4>Методика расчёта</h4>${HAS_MODE?'':'<div class="hint bad">Нужен SQL 2026-11-17_purchase_weeks_demand_mode.sql — до него только «как сейчас».</div>'}<div class="modes">`
     +MODES.map(([k,t])=>`<div class="mcard${k===md?' on':''}${mEd?'':' dis'}" ${mEd&&k!==md?`onclick="setMode('${k}')"`:''}><div class="mt"><span class="mdot"></span>${t}</div><div class="md">${MD[k]}</div>${tot?`<div class="mv"><div><b>${nf.format(tot[k].box)}</b><span>коробов</span></div><div><b>${nf.format(Math.round(tot[k].pal*10)/10)}</b><span>паллет</span></div></div>`:''}</div>`).join('')
     +`</div>`;
@@ -870,7 +870,8 @@ function planTip(ps){ const P=(a,b)=>ps.reduce((s,p)=>s+pSum(PID(p),a,b),0), F=(
 async function loadSales(month){
   if(SALES_M===month) return;
   const r=isoRange(month,addD(localISO(new Date()),-1)); PLANS={}; SALESD={}; ISO=null;
-  const yst=addD(localISO(new Date()),-1), rateFrom=addD(yst,-27), months=[...new Set([...r.months, rateFrom.slice(0,7)].filter(Boolean))], salesFrom=[r.from, rateFrom].sort()[0];
+  // план и факт последней закрытой недели (для автовыбора и корректировки) — могут быть в предыдущем месяце
+  const yst=addD(localISO(new Date()),-1), rateFrom=addD(yst,-27), lw=BEST_W[4], months=[...new Set([...r.months, lw?lw.slice(0,7):null, rateFrom.slice(0,7)].filter(Boolean))], salesFrom=[r.from, lw||r.from, rateFrom].sort()[0];
   const byOffer={}; PROD.forEach(p=>byOffer[p.offer_id]=p.product_id);
   (await getAll(`/rest/v1/sales_plan?select=month,product_id,plan_qty&month=in.(${months.map(m=>'"'+m+'"').join(',')})&order=month,product_id`)).forEach(x=>{ if(x.plan_qty>0) (PLANS[x.month]=PLANS[x.month]||{})[x.product_id]=Number(x.plan_qty); });
   SPLAN=PLANS[month]||{};
@@ -899,13 +900,21 @@ let TIPS=[];
 function demTip(p){
   const d=p.dem||{}, b=d.best;
   if(d.mode==null) return {h:'Спрос, шт/дн',m:'Снимок на момент отправки заявки'};
-  const used=d.mode!=='ads28'&&d.sumAds>0?d.mode:'ads28', lw=b&&b.all[BEST_W[4]]!=null?b.all[BEST_W[4]]:null;
+  const usedRaw=d.mode!=='ads28'&&d.sumAds>0?d.mode:'ads28', used=usedRaw, lw=b&&b.all[BEST_W[4]]!=null?b.all[BEST_W[4]]:null;
   const autoQ=b?AUTO_W.reduce((s,w,i)=>s+w*(b.all[BEST_W[4-i]]||0),0):0;
   const rows=[['Продажи за 28 дней',nf.format(d.sumAds)+' шт/дн',used==='ads28'?'G':''],null,
     ['Смесь трёх недель',autoQ>0?nf.format(autoQ/7)+' шт/дн':'—',used==='auto'?'G':''],null,
     ['Последняя закрытая неделя',lw!=null?nf.format(lw/7)+' шт/дн':'—',used==='last1'?'G':''],null,
     ...BEST_W.map(w=>['  неделя '+ddmm(w),b&&b.all[w]!=null?nf.format(b.all[w])+' шт':'—']),
     null];
+  // автовыбор (09.12.2026; 14.12.2026 — смесь трёх недель): состав смеси и отклонение факт/план последней недели (для корректировки потребности)
+  if(usedRaw==='auto'){
+    const lp=lwPlanDay(p), lf=lwFactDay(p), dv=lp>0?Math.abs(lf-lp)/lp:null;
+    rows.push(null,['Из чего смесь',AUTO_W.map((w,i)=>Math.round(w*100)+'% '+ddmm(BEST_W[4-i])).join(' + ')],
+      ['План последней недели',lp>0?nf.format(lp)+' шт/дн':'—'],
+      ['Факт последней недели',nf.format(lf)+' шт/дн'],
+      ['Отклонение факт/план',dv==null?'—':Math.round(dv*100)+'%',dv==null?'':dv>0.1?'r':'g']);
+  }
   const bst=boostOf(p), own=BOOST()['p:'+p.product_id]!=null;
   if(bst) rows.push(null,[own?'Корректировка спроса товара':'Корректировка спроса группы',(bst>0?'+':'')+bst+'%','G'],['В расчёте',nf.format(S(p.rows,r=>r.ads))+' шт/дн','G']);
   return {h:'Спрос',rows,m:d.mode!=='ads28'&&!(d.sumAds>0)?'Методика не применена: спроса Ozon по кластерам нет — делить не по чему':''};
